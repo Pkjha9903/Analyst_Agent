@@ -1,17 +1,18 @@
 import os
 import sys
+
 sys.path.append(os.path.abspath(os.path.join(os.path.dirname(__file__),'..')))
+
 from utils.llm_pick import pick_llm
 from utils.database import DatabaseUtil
 from Models.schema import AgentSchema,JudgeSchema
 from langchain_core.messages import HumanMessage,AIMessage
-
 from langgraph.graph import StateGraph, START, END
 
 def curate_question(state:AgentSchema)->AgentSchema:
           user_question=state.user_question # bcz this is pydantic model object
           llm=pick_llm("low")
-          response=llm.invoke(f"Curate the following user question:{user_question}").content
+          response=llm.invoke(f"Curate the following user question:{user_question}").text
           state.curated_ques=response
           state.messages=state.messages+[HumanMessage(content=f"{response}")] # append the curated message
           return state
@@ -53,7 +54,7 @@ def prompt_query_context(state:AgentSchema)->AgentSchema:
 def generate_sql(state:AgentSchema)->AgentSchema:
           llm=pick_llm("medium")
           prompt=state.prompt_query_context
-          generated_sql_query=llm.invoke(prompt).content
+          generated_sql_query=llm.invoke(prompt).text
           state.generated_sql_query=generated_sql_query
           return state
 
@@ -122,7 +123,7 @@ def represent_final_answer(state:AgentSchema)->AgentSchema:
           Here is the user's original question: {curated_question}
           """
 
-        llm_response = llm.invoke(prompt).content  # Get the final answer from the LLM
+        llm_response = llm.invoke(prompt).text  # Get the final answer from the LLM
 
         state.final_answer = llm_response
         state.messages = state.messages + [AIMessage(content=f"{llm_response}")]  # Append the final answer to the messages list
@@ -152,9 +153,9 @@ def is_safe_sql_edge(state:AgentSchema)->AgentSchema:
         is_safe=state.is_safe
 
         if is_safe.lower()=="yes":
-                return execute_sql
+                return "execute_sql"
         else:
-                return cancelled_sql
+                return "cancelled_sql"
 
 sql_agent_graph.add_conditional_edges("is_safe_sql",is_safe_sql_edge,{"execute_sql":"execute_sql","cancelled_sql":"cancelled_sql"})
 
@@ -162,28 +163,28 @@ sql_agent_graph.add_edge("cancelled_sql",END)
 sql_agent_graph.add_edge("execute_sql","represent_final_answer")
 sql_agent_graph.add_edge("represent_final_answer",END)
 
+#compile the graph
+sql_analyst=sql_agent_graph.compile()
+
 if __name__=="__main__":
-          #compile the graph
-          sql_analyst=sql_agent_graph.compile()
 
-          from IPython.display import display,Image
-          img = Image(sql_analyst.get_graph().draw_mermaid_png())
-          print(img)
+        from IPython.display import display,Image
+        img = Image(sql_analyst.get_graph().draw_mermaid_png())
+        print(img)
 
-          input_schema={
-                  "messages": [],
-                  "user_question": "What are the different types of Payment Methods we have in our database",
-                  "curated_ques": "",
-                  "prompt_query_context": "",
-                  "generated_sql_query": "",
-                  "is_safe": "No",
-                  "comments": "",
-                  "sql_query_execution_result": "",
-                  "final_answer": ""
-          }
-          sql_analyst_response=sql_analyst.invoke(input_schema)
-          print()
-
+        input_schema={
+                "messages": [],
+                "user_question": "Find the number of customers who make their payment through Paypal",
+                "curated_ques": "",
+                "prompt_query_context": "",
+                "generated_sql_query": "",
+                "is_safe": "No",
+                "comments": "",
+                "sql_query_execution_result": "",
+                "final_answer": ""
+        }
+        sql_analyst_response=sql_analyst.invoke(input_schema)
+        print(sql_analyst_response["final_answer"])
 
 
 
